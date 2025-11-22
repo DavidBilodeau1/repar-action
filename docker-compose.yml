@@ -1,0 +1,90 @@
+services:
+  # MySQL Database
+  mysql:
+    image: mysql:8.0
+    container_name: repar-action-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_DATABASE:-repar_action}
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-root_password}
+      MYSQL_USER: ${DB_USERNAME:-repar_user}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-repar_password}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - repar-action-network
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DB_PASSWORD:-root_password}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    expose:
+      - "3306"
+
+  # PHP-FPM Application
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        - PHP_VERSION=8.4
+    container_name: repar-action-app
+    restart: unless-stopped
+    working_dir: /var/www/html
+    volumes:
+      - ./:/var/www/html
+      - ./storage:/var/www/html/storage
+      - ./bootstrap/cache:/var/www/html/bootstrap/cache
+    environment:
+      - APP_ENV=${APP_ENV:-production}
+      - APP_DEBUG=${APP_DEBUG:-false}
+      - DB_CONNECTION=mysql
+      - DB_HOST=mysql
+      - DB_PORT=3306
+      - DB_DATABASE=${DB_DATABASE:-repar_action}
+      - DB_USERNAME=${DB_USERNAME:-repar_user}
+      - DB_PASSWORD=${DB_PASSWORD:-repar_password}
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - repar-action-network
+
+  # Nginx Web Server
+  nginx:
+    image: nginx:alpine
+    container_name: repar-action-nginx
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-80}:80"
+    volumes:
+      - ./:/var/www/html
+      - ./docker/nginx/nginx.conf:/etc/nginx/conf.d/default.conf
+    depends_on:
+      - app
+    networks:
+      - repar-action-network
+
+  # Node.js for Vite (Development only)
+  node:
+    image: node:20-alpine
+    container_name: repar-action-node
+    working_dir: /var/www/html
+    volumes:
+      - ./:/var/www/html
+    command: sh -c "npm install && npm run dev"
+    ports:
+      - "${VITE_PORT:-5173}:5173"
+    networks:
+      - repar-action-network
+    profiles:
+      - dev
+
+networks:
+  repar-action-network:
+    driver: bridge
+
+volumes:
+  mysql_data:
+    driver: local
+
